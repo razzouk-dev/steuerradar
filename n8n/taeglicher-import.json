@@ -1,0 +1,155 @@
+{
+  "name": "Steuer-Radar: Täglicher BFH-Import",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1-5"
+            }
+          ]
+        }
+      },
+      "id": "b1f0c6a2-0001-4c3e-9a01-000000000001",
+      "name": "Werktags 7:00 Uhr",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {},
+      "id": "b1f0c6a2-0002-4c3e-9a01-000000000002",
+      "name": "Manuell testen",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://app:8000/import",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "tage",
+              "value": "7"
+            }
+          ]
+        },
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.STEUERRADAR_API_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 600000
+        }
+      },
+      "id": "b1f0c6a2-0003-4c3e-9a01-000000000003",
+      "name": "Import starten",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 100],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "c0a1b2c3-0004-4c3e-9a01-000000000004",
+              "leftValue": "={{ $json.neu }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b1f0c6a2-0005-4c3e-9a01-000000000005",
+      "name": "Neue Urteile?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [500, 100]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Baut eine lesbare Nachricht aus den neuen Entscheidungen\nconst daten = $input.first().json;\nconst zeilen = daten.neue_entscheidungen.map(e =>\n  `• ${e.datum} – ${(e.aktenzeichen || []).join(', ')} (${e.dokumenttyp || 'Entscheidung'}): ${e.titelzeile || 'ohne Titel'}\\n  ${e.quelle_url}`\n);\nconst nachricht = `${daten.neu} neue ${daten.gericht}-Entscheidung(en):\\n\\n${zeilen.join('\\n')}`;\nreturn [{ json: { nachricht, anzahl: daten.neu } }];"
+      },
+      "id": "b1f0c6a2-0006-4c3e-9a01-000000000006",
+      "name": "Nachricht bauen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [740, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://HIER-TEAMS-WORKFLOW-WEBHOOK-URL-EINTRAGEN",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.nachricht }) }}",
+        "options": {}
+      },
+      "id": "b1f0c6a2-0007-4c3e-9a01-000000000007",
+      "name": "An Teams senden (optional)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [980, 0],
+      "disabled": true,
+      "notes": "Aktivieren, sobald eine Teams-Workflow-Webhook-URL (Power Automate: 'Bei Empfang einer Teams-Webhookanforderung') eingetragen ist."
+    },
+    {
+      "parameters": {},
+      "id": "b1f0c6a2-0008-4c3e-9a01-000000000008",
+      "name": "Nichts Neues",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [740, 200]
+    }
+  ],
+  "connections": {
+    "Werktags 7:00 Uhr": {
+      "main": [[{ "node": "Import starten", "type": "main", "index": 0 }]]
+    },
+    "Manuell testen": {
+      "main": [[{ "node": "Import starten", "type": "main", "index": 0 }]]
+    },
+    "Import starten": {
+      "main": [[{ "node": "Neue Urteile?", "type": "main", "index": 0 }]]
+    },
+    "Neue Urteile?": {
+      "main": [
+        [{ "node": "Nachricht bauen", "type": "main", "index": 0 }],
+        [{ "node": "Nichts Neues", "type": "main", "index": 0 }]
+      ]
+    },
+    "Nachricht bauen": {
+      "main": [[{ "node": "An Teams senden (optional)", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Berlin"
+  },
+  "pinData": {},
+  "active": false
+}

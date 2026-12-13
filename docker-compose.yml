@@ -1,0 +1,68 @@
+# Steuer-Radar – alle Dienste mit einem Befehl starten:
+#   docker compose up -d --build
+#
+# Dienste:
+#   db   – PostgreSQL 16 (Datenbank)
+#   app  – Python-App: REST-API auf Port 8000 und Importfunktion
+#   n8n  – Automatisierungsplattform auf Port 5678 (startet den Import täglich)
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: steuerradar-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-steuerradar}
+      POSTGRES_USER: ${POSTGRES_USER:-steuerradar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Bitte POSTGRES_PASSWORD in .env setzen}
+    volumes:
+      - db-daten:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Kein Port nach außen: nur die App und n8n sprechen mit der Datenbank.
+
+  app:
+    build: ./app
+    container_name: steuerradar-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-steuerradar}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-steuerradar}
+      RIS_API_BASIS_URL: ${RIS_API_BASIS_URL:-https://testphase.rechtsinformationen.bund.de}
+      STANDARD_GERICHT: ${STANDARD_GERICHT:-BFH}
+      API_TOKEN: ${API_TOKEN:?Bitte API_TOKEN in .env setzen}
+    ports:
+      - "127.0.0.1:8001:8000"   # nur lokal erreichbar
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: steuerradar-n8n
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      GENERIC_TIMEZONE: Europe/Berlin
+      TZ: Europe/Berlin
+      N8N_SECURE_COOKIE: "false"          # nur für lokalen Betrieb ohne HTTPS
+      STEUERRADAR_API_TOKEN: ${API_TOKEN}  # wird im Workflow per $env gelesen
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+    ports:
+      - "127.0.0.1:15678:5678"
+    volumes:
+      - n8n-daten:/home/node/.n8n
+      - ./n8n:/workflows:ro
+
+volumes:
+  db-daten:
+  n8n-daten:
